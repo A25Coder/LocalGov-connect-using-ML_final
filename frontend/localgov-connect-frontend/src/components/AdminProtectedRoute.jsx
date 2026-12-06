@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
-import { supabase } from '../supabaseClient';
+import { authAPI } from '../apiClient';
 
 function AdminProtectedRoute() {
   const [isAdmin, setIsAdmin] = useState(false);
@@ -8,9 +8,9 @@ function AdminProtectedRoute() {
 
   useEffect(() => {
     const checkUserRole = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { user } = await authAPI.me();
 
-      if (user && user.user_metadata && user.user_metadata.role === 'admin') {
+      if (user && user.role === 'admin') {
         setIsAdmin(true);
       }
       setLoading(false);

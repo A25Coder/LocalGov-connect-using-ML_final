@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { supabase } from "../supabaseClient";
+import { notificationAPI } from "../apiClient";
 import { useNavigate } from "react-router-dom";
 
 const NotificationsPage = () => {
@@ -13,26 +13,15 @@ const NotificationsPage = () => {
 
   const fetchNotifications = async () => {
     setLoading(true);
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
+    try {
+      const { notifications } = await notificationAPI.list();
+      setNotifications(notifications);
+      localStorage.setItem("lastOpenedNotifications", new Date().toISOString());
+    } catch (error) {
+      console.error("Error loading notifications:", error.message);
+    } finally {
       setLoading(false);
-      return;
     }
-
-    const { data, error } = await supabase
-      .from("notifications")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false });
-
-    if (!error) {
-      setNotifications(data);
-
-      // 🚀 Mark page opened time in localStorage
-      const now = new Date().toISOString();
-      localStorage.setItem("lastOpenedNotifications", now);
-    }
-    setLoading(false);
   };
 
   const handleNotificationClick = (notification) => {

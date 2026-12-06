@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
-import { supabase } from '../supabaseClient';
+import { authAPI } from '../apiClient';
 import NotificationIcon from './NotificationIcon';
 
 // Header component
@@ -9,9 +9,9 @@ const Header = () => {
 
     React.useEffect(() => {
         const fetchAvatar = async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            const { user } = await authAPI.me();
             if (user) {
-                setAvatarUrl(user.user_metadata?.avatar_url);
+                setAvatarUrl(user.avatar_url);
             }
         };
         fetchAvatar();

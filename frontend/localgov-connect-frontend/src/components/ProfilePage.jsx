@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { supabase } from '../supabaseClient';
+import { authAPI, issueAPI } from '../apiClient';
 import { useNavigate } from 'react-router-dom';
 import { toast, ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
@@ -32,6 +32,7 @@ const ProfilePage = () => {
   const [avatarUrl, setAvatarUrl] = useState(null);
 
   // Password state
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -58,13 +59,13 @@ const ProfilePage = () => {
 
     const fetchAllData = async () => {
       setLoading(true);
-      const { data: { user } } = await supabase.auth.getUser();
+      const { user } = await authAPI.me();
 
       if (user) {
         setUser(user);
-        setFullName(user.user_metadata?.full_name || '');
-        setAvatarUrl(user.user_metadata?.avatar_url);
-        fetchStats(user.id);
+        setFullName(user.full_name || '');
+        setAvatarUrl(user.avatar_url);
+        fetchStats();
       } else {
         navigate('/login');
       }
@@ -73,86 +74,65 @@ const ProfilePage = () => {
     fetchAllData();
   }, [navigate]);
 
-  const fetchStats = async (userId) => {
-    const { count: totalCount } = await supabase
-      .from('issues')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', userId);
+  const fetchStats = async () => {
+    try {
+      const { pagination } = await issueAPI.list({ limit: 1 });
+      const total = pagination.total;
+      setStats({ total });
 
-    const total = totalCount || 0;
-    setStats({ total });
+      let newAchievementEarned = false;
+      achievements.forEach((ach) => {
+        if (total >= ach.milestone && !achievementsShown.current.has(ach.milestone)) {
+          achievementsShown.current.add(ach.milestone);
+          toast.success(`🎉 Achievement Unlocked: ${ach.name}!`);
+          newAchievementEarned = true;
+        }
+      });
 
-    let newAchievementEarned = false;
-    // Check for newly earned achievements
-    achievements.forEach((ach) => {
-      if (total >= ach.milestone && !achievementsShown.current.has(ach.milestone)) {
-        // If earned and not shown before, show toast and add to set
-        achievementsShown.current.add(ach.milestone);
-        toast.success(`🎉 Achievement Unlocked: ${ach.name}!`);
-        newAchievementEarned = true;
+      if (newAchievementEarned) {
+        localStorage.setItem(
+          'achievementsShown',
+          JSON.stringify(Array.from(achievementsShown.current))
+        );
       }
-    });
-
-    // 💡 FIX: If a new achievement was shown, save the updated list to localStorage
-    if (newAchievementEarned) {
-      localStorage.setItem(
-        'achievementsShown',
-        JSON.stringify(Array.from(achievementsShown.current))
-      );
+    } catch (error) {
+      console.error('Error loading profile stats:', error.message);
     }
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    authAPI.logout();
     navigate('/login');
   };
 
   const uploadAvatar = async (event) => {
     if (!event.target.files || event.target.files.length === 0) return;
-    const file = event.target.files[0];
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${user.id}.${fileExt}`;
-
-    const { error } = await supabase.storage
-      .from('avatars')
-      .upload(fileName, file, { upsert: true });
-
-    if (error) {
-      toast.error('Error uploading avatar: ' + error.message);
-      return;
-    }
-
-    const { data: { publicUrl } } = supabase.storage
-      .from('avatars')
-      .getPublicUrl(fileName);
-
-    const { error: updateError } = await supabase.auth.updateUser({
-      data: { avatar_url: publicUrl },
-    });
-
-    if (updateError) {
-      toast.error('Error updating avatar URL: ' + updateError.message);
-    } else {
-      setAvatarUrl(publicUrl);
+    try {
+      const { user: updatedUser } = await authAPI.uploadAvatar(event.target.files[0]);
+      setUser(updatedUser);
+      setAvatarUrl(updatedUser.avatar_url);
       toast.success('Profile picture updated!');
+    } catch (error) {
+      toast.error('Error uploading avatar: ' + error.message);
     }
   };
 
   const handleUpdateProfile = async () => {
-    const { error } = await supabase.auth.updateUser({
-      data: { full_name: fullName },
-    });
-    if (error) {
-      toast.error('Error updating profile: ' + error.message);
-    } else {
+    try {
+      const { user: updatedUser } = await authAPI.updateProfile({ full_name: fullName });
+      setUser(updatedUser);
       toast.success('Profile updated successfully!');
       setModalView(null);
-      const { data: { user: updatedUser } } = await supabase.auth.getUser();
-      setUser(updatedUser);
+    } catch (error) {
+      toast.error('Error updating profile: ' + error.message);
     }
   };
 
   const handleUpdatePassword = async () => {
+    if (currentPassword.length === 0) {
+      toast.error('Enter your current password.');
+      return;
+    }
     if (newPassword.length < 6) {
       toast.error('Password must be at least 6 characters.');
       return;
@@ -162,12 +142,15 @@ const ProfilePage = () => {
       return;
     }
 
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    if (error) {
-      toast.error('Error updating password: ' + error.message);
-    } else {
+    try {
+      await authAPI.changePassword(currentPassword, newPassword);
       toast.success('Password updated successfully!');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
       setModalView(null);
+    } catch (error) {
+      toast.error('Error updating password: ' + error.message);
     }
   };
 
@@ -262,6 +245,13 @@ const ProfilePage = () => {
       {modalView === 'changePassword' && (
         <Modal onClose={() => setModalView(null)}>
           <h2 className="text-lg font-bold mb-4">Change Password</h2>
+          <input
+            type="password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            className="w-full border px-3 py-2 rounded-lg mb-4"
+            placeholder="Current Password"
+          />
           <input
             type="password"
             value={newPassword}

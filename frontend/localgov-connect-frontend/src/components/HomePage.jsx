@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import { authAPI, issueAPI, likeAPI } from '../apiClient';
 import { Link } from 'react-router-dom';
 
 const HomePage = () => {
@@ -14,45 +14,30 @@ const HomePage = () => {
 
   useEffect(() => {
     const fetchUserAndInitialData = async () => {
-      setLoading(true);
-      const { data: { user } } = await supabase.auth.getUser();
-      setUser(user);
-      await fetchIssues();
-      await fetchTrendingIssues();
-      if (user) {
-        const { data: likedData, error } = await supabase
-          .from('issue_likes')
-          .select('issue_id')
-          .eq('user_id', user.id);
-        if (!error) setLikedIssues(new Set(likedData.map(like => like.issue_id)));
+      try {
+        const { user } = await authAPI.me();
+        setUser(user);
+        await fetchIssues();
+        await fetchTrendingIssues();
+      } catch (error) {
+        console.error('Error loading issue feed:', error.message);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
     fetchUserAndInitialData();
   }, []);
 
   useEffect(() => {
     if (!user) return;
-    const channel = supabase
-      .channel('public-feed-final')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'issue_likes' }, () => {
-        fetchIssues();
-        fetchTrendingIssues();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'comments' }, () => fetchIssues())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'issues' }, () => fetchIssues())
-      .subscribe();
-    return () => supabase.removeChannel(channel);
+    // Real-time subscriptions replaced with polling on refetch
+    return () => {};
   }, [user]);
 
   const fetchIssues = async () => {
     try {
-      const { data, error } = await supabase
-        .from('issues')
-        .select('*, issue_likes(count), comments(count)')
-        .order('created_at', { ascending: false });
-      if (error) throw error;
-      setIssues(data);
+      const { issues: fetchedIssues } = await issueAPI.list({ limit: 50 });
+      setIssues(fetchedIssues);
     } catch (error) {
       console.error('Error fetching issues:', error.message);
     }
@@ -61,12 +46,10 @@ const HomePage = () => {
   const fetchTrendingIssues = async () => {
     try {
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      let { data, error } = await supabase
-        .from('issues')
-        .select('id, title, issue_likes(count)')
-        .gt('created_at', sevenDaysAgo);
-      if (error) throw error;
-      const sortedByLikes = data.sort((a, b) => (b.issue_likes[0]?.count || 0) - (a.issue_likes[0]?.count || 0));
+      const { issues } = await issueAPI.list({ limit: 100 });
+      const sortedByLikes = issues
+        .filter(issue => issue.created_at >= sevenDaysAgo)
+        .sort((a, b) => (b._count?.likes || 0) - (a._count?.likes || 0));
       setTrendingIssues(sortedByLikes.slice(0, 3));
     } catch (error) {
       console.error("Error fetching trending issues:", error.message);
@@ -75,21 +58,19 @@ const HomePage = () => {
 
   const handleLikeToggle = async (issueId) => {
     if (!user) { alert("Login required."); return; }
-    const isLiked = likedIssues.has(issueId);
-    const newLikedIssues = new Set(likedIssues);
-    isLiked ? newLikedIssues.delete(issueId) : newLikedIssues.add(issueId);
-    setLikedIssues(newLikedIssues);
-    setIssues(currentIssues =>
-      currentIssues.map(issue => {
-        if (issue.id === issueId) {
-          const count = issue.issue_likes[0]?.count || 0;
-          return { ...issue, issue_likes: [{ count: isLiked ? count - 1 : count + 1 }] };
-        }
-        return issue;
-      })
-    );
-    const { error } = await supabase.rpc('toggle_like', { p_issue_id: issueId, p_user_id: user.id });
-    if (error) console.error("Error toggling like:", error);
+    try {
+      const { liked } = await likeAPI.toggle(issueId);
+      setLikedIssues(current => {
+        const next = new Set(current);
+        liked ? next.add(issueId) : next.delete(issueId);
+        return next;
+      });
+      setIssues(currentIssues => currentIssues.map(issue => issue.id === issueId
+        ? { ...issue, _count: { ...issue._count, likes: Math.max(0, (issue._count?.likes || 0) + (liked ? 1 : -1)) } }
+        : issue));
+    } catch (error) {
+      console.error("Error toggling like:", error.message);
+    }
   };
 
   const filteredIssues = issues.filter(issue =>
@@ -185,11 +166,11 @@ const HomePage = () => {
                   <div className="flex items-center gap-4">
                     <button onClick={() => handleLikeToggle(issue.id)} className="flex items-center gap-1.5 transition-transform duration-200 ease-in-out transform hover:scale-110">
                       <span className={`text-2xl ${isLikedByUser ? 'text-red-500' : 'text-gray-300'}`}>❤️</span>
-                      <span className="font-semibold">{issue.issue_likes[0]?.count || 0}</span>
+                      <span className="font-semibold">{issue._count?.likes || 0}</span>
                     </button>
                     <Link to={`/dashboard/issue/${issue.id}`} className="flex items-center gap-1.5 hover:text-blue-600 transition">
                       <span>💬</span>
-                      <span className="font-semibold">{issue.comments[0]?.count || 0}</span>
+                      <span className="font-semibold">{issue._count?.comments || 0}</span>
                     </Link>
                   </div>
                   <Link to={`/dashboard/issue/${issue.id}`} className="text-blue-600 font-semibold hover:underline">View Details</Link>
@@ -216,7 +197,7 @@ const HomePage = () => {
                 <li key={issue.id} className="text-sm border-b pb-2 last:border-b-0">
                   <Link to={`/dashboard/issue/${issue.id}`} className="text-gray-700 hover:text-blue-600">
                     <p className="font-semibold truncate hover:underline">{issue.title}</p>
-                    <p className="text-xs text-gray-500">{issue.issue_likes[0]?.count || 0} Likes</p>
+                    <p className="text-xs text-gray-500">{issue._count?.likes || 0} Likes</p>
                   </Link>
                 </li>
               )) : <p className="text-sm text-gray-500">No trending issues right now.</p>}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import { issueAPI } from '../apiClient';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import { Link } from 'react-router-dom';
 import L from 'leaflet'; // Leaflet library ko import karein custom icons ke liye
@@ -49,13 +49,10 @@ function MapPage() {
     async function fetchIssues() {
         setLoading(true);
         try {
-            const { data, error } = await supabase.from('issues').select('*');
-            if (error) throw error;
-            if (data) {
-                const issuesWithLocation = data.filter(issue => issue.location);
-                setAllIssues(issuesWithLocation);
-                setFilteredIssues(issuesWithLocation);
-            }
+            const { issues: fetchedIssues } = await issueAPI.list({ limit: 100 });
+            const issuesWithLocation = fetchedIssues.filter(issue => issue.location);
+            setAllIssues(issuesWithLocation);
+            setFilteredIssues(issuesWithLocation);
         } catch (error) {
             console.error(error.message);
         } finally {

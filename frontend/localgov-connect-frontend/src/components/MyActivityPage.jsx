@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import { authAPI, issueAPI } from '../apiClient';
 import { Link, useNavigate } from 'react-router-dom'; // useNavigate ko import kiya
 
 const MyActivityPage = () => {
@@ -12,7 +12,7 @@ const MyActivityPage = () => {
 
     useEffect(() => {
         const fetchUserData = async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            const { user } = await authAPI.me();
             setUser(user);
         };
         fetchUserData();
@@ -23,13 +23,7 @@ const MyActivityPage = () => {
         setLoading(true);
         try {
             // FEATURE 4: Location bhi select kiya
-            let { data, error } = await supabase
-                .from('issues')
-                .select('id, title, status, created_at, image_url, location') 
-                .eq('user_id', user.id)
-                .order('created_at', { ascending: false });
-            
-            if (error) throw error;
+            const { issues: data } = await issueAPI.list({ userId: user.id, limit: 50 });
             
             setAllMyIssues(data);
             setFilteredIssues(data); // Shuruaat mein saare issues dikhayein
@@ -64,8 +58,7 @@ const MyActivityPage = () => {
         if (!isConfirmed) return;
 
         try {
-            const { error } = await supabase.from('issues').delete().eq('id', issueId);
-            if (error) throw error;
+            await issueAPI.delete(issueId);
             // Page refresh kiye bina list se issue hata dein
             setAllMyIssues(prevIssues => prevIssues.filter(issue => issue.id !== issueId));
         } catch (error) {

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
-import { supabase } from '../supabaseClient';
 
 function ProtectedRoute() {
   const [session, setSession] = useState(null);
@@ -9,20 +8,12 @@ function ProtectedRoute() {
   useEffect(() => {
     // Check for active session
     const fetchSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      setSession(session);
+      const token = localStorage.getItem('token');
+      setSession(token ? { token } : null);
       setLoading(false);
     };
 
     fetchSession();
-
-    // Listen for auth state changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-    });
-
-    // Cleanup subscription on unmount
-    return () => subscription.unsubscribe();
   }, []);
 
   if (loading) {
