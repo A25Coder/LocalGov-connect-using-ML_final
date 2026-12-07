@@ -1,0 +1,121 @@
+// Prisma Schema for LocalGov Connect
+// PostgreSQL database schema (compatible with local and cloud PostgreSQL providers)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  email         String    @unique @db.VarChar(255)
+  password_hash String    @db.VarChar(255)
+  full_name     String?   @db.VarChar(255)
+  avatar_url    String?   @db.VarChar(500)
+  role          String    @default("citizen") @db.VarChar(50) // citizen | admin
+  email_verified Boolean  @default(false)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @updatedAt @db.Timestamptz(6)
+
+  issues        Issue[]
+  comments      Comment[]
+  likes         IssueLike[]
+  notifications Notification[]
+
+  @@map("users")
+}
+
+model Department {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.Text
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @updatedAt @db.Timestamptz(6)
+
+  issues Issue[]
+
+  @@map("departments")
+}
+
+model Issue {
+  id              String     @id @default(uuid()) @db.Uuid
+  title           String     @db.VarChar(255)
+  description     String     @db.Text
+  status          String     @default("Pending") @db.VarChar(50) // Pending | In Progress | Resolved | Rejected
+  location        String?    @db.VarChar(500)
+  category        String     @db.VarChar(100)
+  severity        String     @db.VarChar(50)
+  image_url       String?    @db.VarChar(500)
+  user_id         String     @db.Uuid
+  user_full_name  String?    @db.VarChar(255)
+  user_avatar_url String?    @db.VarChar(500)
+  department_id   String?    @db.Uuid
+  created_at      DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime   @updatedAt @db.Timestamptz(6)
+
+  user      User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [department_id], references: [id], onDelete: SetNull)
+  notifications Notification[]
+  likes     IssueLike[]
+  comments  Comment[]
+
+  @@index([user_id])
+  @@index([department_id])
+  @@index([status])
+  @@index([category])
+  @@index([severity])
+  @@index([created_at])
+  @@map("issues")
+}
+
+model IssueLike {
+  id        String   @id @default(uuid()) @db.Uuid
+  issue_id  String   @db.Uuid
+  user_id   String   @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  issue Issue @relation(fields: [issue_id], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([issue_id, user_id])
+  @@index([issue_id])
+  @@index([user_id])
+  @@map("issue_likes")
+}
+
+model Comment {
+  id           String   @id @default(uuid()) @db.Uuid
+  content      String   @db.Text
+  issue_id     String   @db.Uuid
+  user_id      String   @db.Uuid
+  user_full_name String? @db.VarChar(255)
+  user_avatar_url String? @db.VarChar(500)
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime @updatedAt @db.Timestamptz(6)
+
+  issue Issue @relation(fields: [issue_id], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([issue_id])
+  @@index([user_id])
+  @@map("comments")
+}
+
+model Notification {
+  id          String   @id @default(uuid()) @db.Uuid
+  user_id     String   @db.Uuid
+  message     String   @db.Text
+  issue_id    String?  @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  read        Boolean  @default(false)
+
+  user     User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  issue    Issue?  @relation(fields: [issue_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id])
+  @@index([issue_id])
+  @@map("notifications")
+}

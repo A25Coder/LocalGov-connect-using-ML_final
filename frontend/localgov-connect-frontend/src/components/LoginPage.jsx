@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { supabase } from '../supabaseClient'; // Supabase client ko import karein
+import { authAPI } from '../apiClient';
 
 function LoginPage() {
   const [email, setEmail] = useState('');
@@ -11,16 +11,12 @@ function LoginPage() {
     e.preventDefault();
 
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email,
-        password: password,
-      });
+      const { token } = await authAPI.login(email, password);
 
-      if (error) {
-        throw error;
-      }
+      // Store token for authenticated requests
+      localStorage.setItem('token', token);
 
-      // Login safal hone par seedha dashboard par jao
+      // Login successful - redirect to dashboard
       navigate('/dashboard');
 
     } catch (error) {

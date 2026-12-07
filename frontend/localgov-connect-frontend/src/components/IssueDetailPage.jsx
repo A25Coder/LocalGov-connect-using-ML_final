@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { supabase } from '../supabaseClient';
+import { authAPI, issueAPI, commentAPI } from '../apiClient';
 
 // Helper function from your second file, adapted for Tailwind CSS
 const getSeverityInfo = (severity) => {
@@ -26,61 +26,30 @@ function IssueDetailPage() {
     const [loading, setLoading] = useState(true);
     const [user, setUser] = useState(null);
 
-    // Initial data fetch for user, issue, and comments
     useEffect(() => {
+        let isActive = true;
         const fetchInitialData = async () => {
             setLoading(true);
-            const { data: { user } } = await supabase.auth.getUser();
-            setUser(user);
-            await fetchIssueAndComments();
-            setLoading(false);
+            try {
+                const { user } = await authAPI.me();
+                const [{ issue }, { comments }] = await Promise.all([
+                    issueAPI.get(id),
+                    commentAPI.list(id),
+                ]);
+                if (isActive) {
+                    setUser(user);
+                    setIssue(issue);
+                    setComments(comments);
+                }
+            } catch (error) {
+                console.error('Error loading issue:', error.message);
+            } finally {
+                if (isActive) setLoading(false);
+            }
         };
         fetchInitialData();
+        return () => { isActive = false; };
     }, [id]);
-
-    // Real-time listener for new comments (from your first file)
-    useEffect(() => {
-        const channel = supabase
-            .channel(`public:comments:issue_id=eq.${id}`)
-            .on('postgres_changes', {
-                event: 'INSERT',
-                schema: 'public',
-                table: 'comments',
-                filter: `issue_id=eq.${id}`
-            }, (payload) => {
-                setComments(currentComments => [...currentComments, payload.new]);
-            })
-            .subscribe();
-
-        return () => {
-            supabase.removeChannel(channel);
-        };
-    }, [id]);
-
-    // Fetches all necessary data for the page
-    async function fetchIssueAndComments() {
-        try {
-            // Query now includes all fields from 'issues' plus the department name
-            const { data: issueData, error: issueError } = await supabase
-                .from('issues')
-                .select('*, departments(name)')
-                .eq('id', id)
-                .single();
-            if (issueError) throw issueError;
-            setIssue(issueData);
-
-            const { data: commentsData, error: commentsError } = await supabase
-                .from('comments')
-                .select('*')
-                .eq('issue_id', id)
-                .order('created_at', { ascending: true });
-            if (commentsError) throw commentsError;
-            setComments(commentsData);
-
-        } catch (error) {
-            console.error(error.message);
-        }
-    }
 
     // Handles submitting a new comment
     async function handleAddComment(e) {
@@ -89,20 +58,9 @@ function IssueDetailPage() {
         if (!newComment.trim()) return;
 
         try {
-            // Inserts comment with user's metadata for rich display
-            const { error } = await supabase
-                .from('comments')
-                .insert({ 
-                    content: newComment, 
-                    issue_id: id, 
-                    user_id: user.id,
-                    user_full_name: user.user_metadata.full_name,
-                    user_avatar_url: user.user_metadata.avatar_url
-                });
-
-            if (error) throw error;
+            const { comment } = await commentAPI.create(id, newComment);
+            setComments(current => [...current, comment]);
             setNewComment('');
-            // UI updates automatically via the real-time listener
         } catch (error) {
             alert(error.message);
         }
@@ -133,7 +91,7 @@ function IssueDetailPage() {
                     </div>
                      {/* Additional Details from both files */}
                     <div className="text-sm text-gray-600 space-y-2">
-                        {issue.departments && <p>Assigned to: <span className="font-semibold text-gray-800">{issue.departments.name}</span></p>}
+                        {issue.department && <p>Assigned to: <span className="font-semibold text-gray-800">{issue.department.name}</span></p>}
                         {issue.category && <p>Category: <span className="font-semibold text-gray-800">{issue.category}</span></p>}
                         {issue.location && <p>Location: <span className="font-semibold text-gray-800">{issue.location}</span></p>}
                         {issue.services?.length > 0 && <p>Services: <span className="font-semibold text-gray-800">{issue.services.join(', ')}</span></p>}

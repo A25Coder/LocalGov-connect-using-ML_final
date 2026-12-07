@@ -1,45 +1,41 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../supabaseClient';
+import { authAPI } from '../apiClient';
 
 function OfficialLoginPage() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const navigate = useNavigate();
+  const navigate = useNavigate();
 
-  async function handleLogin(e) {
-    e.preventDefault();
+  async function handleLogin(e) {
+    e.preventDefault();
     setLoading(true);
     setError('');
 
-    try {
-      const { error: loginError } = await supabase.auth.signInWithPassword({
-        email: email,
-        password: password,
-      });
+    try {
+      const { token } = await authAPI.login(email, password);
+      localStorage.setItem('token', token);
 
-      if (loginError) throw loginError;
+      const { user } = await authAPI.me();
+      
+      if (user?.role === 'admin') {
+        navigate('/admin/dashboard');
+      } else {
+        authAPI.logout();
+        setError('You are not authorized to access the admin panel.');
+      }
 
-      const { data: { user } } = await supabase.auth.getUser();
-      
-      if (user?.user_metadata?.role === 'admin') {
-        navigate('/admin/dashboard');
-      } else {
-        await supabase.auth.signOut();
-      setError('You are not authorized to access the admin panel.');
-      }
-
-    } catch (error) {
+    } catch (error) {
       setError(error.message);
-      console.error('Login Error:', error);
-    } finally {
+      console.error('Login Error:', error);
+    } finally {
       setLoading(false);
     }
-  }
+  }
 
-  return (
+  return (
     <div className="min-h-screen bg-gray-100 flex items-center justify-center p-4">
       <div className="flex flex-col md:flex-row bg-white rounded-2xl shadow-2xl max-w-4xl w-full overflow-hidden">
         
@@ -92,7 +88,7 @@ function OfficialLoginPage() {
 
       </div>
     </div>
-  );
+  );
 }
 
 export default OfficialLoginPage;

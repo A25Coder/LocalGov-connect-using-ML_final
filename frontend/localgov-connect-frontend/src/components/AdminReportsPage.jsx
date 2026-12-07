@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import { issueAPI } from '../apiClient';
 
 function AdminReportsPage() {
   const [issues, setIssues] = useState([]);
@@ -10,19 +10,14 @@ function AdminReportsPage() {
     const fetchIssues = async () => {
       setLoading(true);
 
-      // Fetch issues (with category + severity)
-      const { data, error } = await supabase
-        .from('issues')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error) {
+      try {
+        const { issues } = await issueAPI.list({ limit: 1000 });
+        setIssues(issues);
+      } catch (error) {
         console.error("Error fetching issues:", error.message);
-      } else {
-        setIssues(data);
+      } finally {
+        setLoading(false);
       }
-
-      setLoading(false);
     };
 
     fetchIssues();
@@ -43,12 +38,7 @@ function AdminReportsPage() {
   // Update status of issue
   const handleStatusChange = async (issueId, newStatus) => {
     try {
-      const { error } = await supabase
-        .from('issues')
-        .update({ status: newStatus })
-        .eq('id', issueId);
-
-      if (error) throw error;
+      await issueAPI.updateStatus(issueId, newStatus);
 
       // Update UI instantly
       setIssues(currentIssues =>

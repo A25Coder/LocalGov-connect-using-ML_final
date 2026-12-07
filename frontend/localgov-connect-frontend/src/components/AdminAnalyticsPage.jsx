@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import { analyticsAPI } from '../apiClient';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
@@ -17,45 +17,13 @@ const AdminAnalyticsPage = () => {
     const fetchData = async (start, end) => {
         setLoading(true);
         try {
-            let issuesQuery = supabase.from('issues').select('status, department_id, created_at');
-            if (start) issuesQuery = issuesQuery.gte('created_at', start.toISOString());
-            if (end) {
-                const adjustedEnd = new Date(end);
-                adjustedEnd.setHours(23, 59, 59, 999);
-                issuesQuery = issuesQuery.lte('created_at', adjustedEnd.toISOString());
-            }
-
-            const [{ data: issues, error: issuesError }, { data: departments, error: deptsError }] = await Promise.all([
-                issuesQuery,
-                supabase.from('departments').select('id, name')
-            ]);
-
-            if (issuesError) throw issuesError;
-            if (deptsError) throw deptsError;
-
-            // Stats
-            const total = issues.length;
-            const pending = issues.filter(i => i.status === 'Pending').length;
-            const resolved = issues.filter(i => i.status === 'Resolved').length;
-            setStats({ total, pending, resolved });
-
-            // Status data for pie chart
-            const statusCounts = issues.reduce((acc, i) => {
-                acc[i.status] = (acc[i.status] || 0) + 1;
-                return acc;
-            }, {});
-            setStatusData(Object.keys(statusCounts).map(key => ({ name: key, value: statusCounts[key] })));
-
-            // Department data for bar chart
-            const deptMap = departments.reduce((acc, dept) => {
-                acc[dept.id] = { name: dept.name, count: 0 };
-                return acc;
-            }, {});
-            issues.forEach(i => {
-                if (i.department_id && deptMap[i.department_id]) deptMap[i.department_id].count += 1;
+            const { stats, statusData, departmentData } = await analyticsAPI.get({
+                startDate: start?.toISOString(),
+                endDate: end?.toISOString(),
             });
-            setDepartmentData(Object.values(deptMap));
-
+            setStats(stats);
+            setStatusData(statusData);
+            setDepartmentData(departmentData);
         } catch (error) {
             console.error("Error fetching analytics:", error.message);
         } finally {

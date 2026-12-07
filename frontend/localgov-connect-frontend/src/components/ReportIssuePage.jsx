@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import { departmentAPI, issueAPI, mlAPI, authAPI } from '../apiClient';
 import { useNavigate, Link } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import { GeoSearchControl, OpenStreetMapProvider } from 'leaflet-geosearch';
@@ -45,10 +45,7 @@ function ReportIssuePage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [mlResult, setMlResult] = useState(null);
   const [submissionDone, setSubmissionDone] = useState(false);
-  const [checkingLocation, setCheckingLocation] = useState(false);
-  const [similarIssue, setSimilarIssue] = useState(null);
 
-  // **Departments fetched from Supabase**
   const [departments, setDepartments] = useState([]);
 
   const navigate = useNavigate();
@@ -56,34 +53,15 @@ function ReportIssuePage() {
   // Fetch departments on component mount
   useEffect(() => {
     const fetchDepartments = async () => {
-      const { data, error } = await supabase.from('departments').select('id, name');
-      if (error) {
+      try {
+        const { departments } = await departmentAPI.list();
+        setDepartments(departments);
+      } catch (error) {
         console.error('Error fetching departments:', error);
-      } else {
-        setDepartments(data);
       }
     };
     fetchDepartments();
   }, []);
-
-  // 🔎 Check nearby issues
-  const checkForSimilarIssues = async (latlng) => {
-    if (!latlng) { setSimilarIssue(null); return; }
-    setCheckingLocation(true);
-    setSimilarIssue(null);
-    try {
-      const { data, error } = await supabase.rpc('find_nearby_issues', {
-        lat_query: latlng.lat,
-        lng_query: latlng.lng
-      });
-      if (error) throw error;
-      if (data && data.length > 0) setSimilarIssue(data[0]);
-    } catch (error) {
-      console.error("Error checking for similar issues:", error.message);
-    } finally {
-      setCheckingLocation(false);
-    }
-  };
 
   // 🔔 Show toast notifications
   const showNotification = (severity, category) => {
@@ -104,32 +82,21 @@ function ReportIssuePage() {
     setSubmissionDone(false);
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const token = localStorage.getItem('token');
+      if (!token) { navigate('/login'); return; }
+      const { user } = await authAPI.me();
       if (!user) { navigate('/login'); return; }
       if (!location) { setErrorMsg('Please pin the location on the map.'); return; }
 
-      // --- Upload image (optional) ---
-      let imageUrl = null;
-      if (imageFile) {
-        const fileExt = imageFile.name.split('.').pop();
-        const fileName = `${user.id}-${Date.now()}.${fileExt}`;
-        const { error: uploadError } = await supabase.storage.from('issue-images').upload(fileName, imageFile);
-        if (uploadError) throw uploadError;
-        const { data } = supabase.storage.from('issue-images').getPublicUrl(fileName);
-        imageUrl = data.publicUrl;
-      }
+      // --- Call ML Backend (via our API proxy) ---
+      const mlResponse = await mlAPI.predictIssue(
+        `Issue Title: ${title}. ${description}`,
+        null
+      );
+      if (mlResponse.error) throw new Error(mlResponse.error);
 
-      // --- Call ML Backend ---
-      const response = await fetch('http://127.0.0.1:8000/predict-issue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: `Issue Title: ${title}.`, image_url: imageUrl }),
-      });
-      const prediction = await response.json();
-      if (prediction.error) throw new Error(prediction.error);
-
-      const finalSeverity = prediction.result?.final_severity || 'minor';
-      const finalCategory = prediction.result?.final_category || 'unknown';
+      const finalSeverity = mlResponse.result?.final_severity || 'minor';
+      const finalCategory = mlResponse.result?.final_category || 'unknown';
       setMlResult({ severity: finalSeverity, category: finalCategory });
 
       // 🔔 Show toast notification
@@ -138,33 +105,29 @@ function ReportIssuePage() {
       // --- Map ML category to department ---
       const mlCategoryToDeptName = {
         'water': 'Water Management',
-        'roads': 'Road maintainance service',
+        'roads': 'Road Maintenance Service',
         'nature': 'Nature Management',
         'electricity': 'Electrical Department',
         'sanitation': 'Sanitation & Waste Management',
         'accident': 'Ambulance',
-        'fire': 'Fire brigade',
+        'fire': 'Fire Brigade',
         'traffic': 'Traffic Police',
       };
       const targetDeptName = mlCategoryToDeptName[finalCategory];
       const targetDept = departments.find(d => d.name.trim() === targetDeptName);
       if (!targetDept) throw new Error(`No department found for category "${finalCategory}"`);
 
-      // --- Save to Supabase ---
-      const { error: insertError } = await supabase.from('issues').insert({
-        title,
-        description,
-        status: 'Pending', 
-        location: `${location.lat},${location.lng}`,
-        department_id: targetDept.id,
-        category: finalCategory,
-        severity: finalSeverity,
-        user_id: user.id,
-        user_full_name: user.user_metadata?.full_name || 'Anonymous',
-        user_avatar_url: user.user_metadata?.avatar_url || null,
-        image_url: imageUrl,
-      });
-      if (insertError) throw insertError;
+      // --- Save issue via API ---
+      const formData = new FormData();
+      formData.append('title', title);
+      formData.append('description', description);
+      formData.append('location', `${location.lat},${location.lng}`);
+      formData.append('category', finalCategory);
+      formData.append('severity', finalSeverity);
+      formData.append('departmentId', targetDept.id);
+      if (imageFile) formData.append('image', imageFile);
+
+      await issueAPI.create(formData);
 
       setSubmissionDone(true);
       setTitle('');
@@ -200,7 +163,7 @@ function ReportIssuePage() {
                 <MapContainer center={[19.45, 72.8]} zoom={13} style={{ height: '100%', width: '100%' }}>
                   <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
                   <MapSearch />
-                  <LocationMarker onLocationSelect={(latlng) => { setLocation(latlng); checkForSimilarIssues(latlng); }} />
+                  <LocationMarker onLocationSelect={setLocation} />
                 </MapContainer>
               </div>
             </div>
@@ -243,23 +206,6 @@ function ReportIssuePage() {
           <p className="text-xs text-gray-400 mt-2">(Automated ML prediction)</p>
         </div>
 
-        <div className="bg-white p-6 rounded-xl shadow-lg">
-          <h3 className="text-xl font-bold text-gray-800 mb-4">Existing Reports Check</h3>
-          {checkingLocation ? (
-            <p className="text-gray-500 animate-pulse">Checking for similar issues at this location...</p>
-          ) : similarIssue ? (
-            <div className="border-l-4 border-red-500 bg-red-50 p-4 rounded">
-              <h4 className="font-bold text-red-700">⚠️ A similar issue already exists!</h4>
-              <p className="text-sm text-red-600 mt-1">"{similarIssue.title}" was reported nearby.</p>
-              <Link to={`/dashboard/issue/${similarIssue.id}`} className="text-sm text-blue-600 hover:underline mt-2 inline-block font-semibold">View Existing Report →</Link>
-            </div>
-          ) : (
-            <div className="border-l-4 border-green-500 bg-green-50 p-4 rounded">
-              <h4 className="font-bold text-green-700">✅ All Clear!</h4>
-              <p className="text-sm text-green-600 mt-1">No similar issues found at this location.</p>
-            </div>
-          )}
-        </div>
       </div>
 
       <ToastContainer />
